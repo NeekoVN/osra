@@ -19,6 +19,8 @@ import { KeyOverlayHud } from './components/KeyOverlayHud.ts';
 import { DifficultyHud } from './components/DifficultyHud.ts';
 import { PlayheadOverlay } from './components/PlayheadOverlay.ts';
 import { TimelineToolbar } from './components/TimelineToolbar.ts';
+import { extractSkillTelemetry, SkillsTelemetryData } from '../../core/evaluator/SkillStrainExtractor.ts';
+import { buildSkillsChannel, ChannelSkillsResult } from './builders/ChannelSkills.ts';
 
 export type { ChannelRegistration };
 
@@ -53,6 +55,9 @@ export class TelemetryCharts {
   private k2CumulativeTaps: Uint32Array | null = null;
   private firstRowEl: HTMLElement | null = null;
   private rollingResult: RollingDifficultyResult | null = null;
+  private skillsData: SkillsTelemetryData | null = null;
+  private skillsResult: ChannelSkillsResult | null = null;
+  public onActiveSkillChange?: (skillIndex: number | null, skillsData: SkillsTelemetryData | null) => void;
 
   constructor(container: HTMLElement, timeBus: TimeBus) {
     this.container = container;
@@ -90,12 +95,22 @@ export class TelemetryCharts {
     this.diffHud.destroy();
     this.toolbar.destroy();
 
+    if (this.skillsResult) {
+      this.skillsResult.destroy();
+      this.skillsResult = null;
+    }
+    this.skillsData = null;
+
     this.k1CumulativeTaps = null;
     this.k2CumulativeTaps = null;
     this.firstRowEl = null;
     this.rollingResult = null;
     this.scrollWindowMs = 8000;
     this.followScrubber = false;
+  }
+
+  public getSkillsData(): SkillsTelemetryData | null {
+    return this.skillsData;
   }
 
   public async setData(
@@ -118,6 +133,12 @@ export class TelemetryCharts {
         });
       } catch (err) {
         console.warn('Failed to calculate rolling difficulty:', err);
+      }
+
+      try {
+        this.skillsData = extractSkillTelemetry(beatmap, clockRate, 400);
+      } catch (err) {
+        console.warn('Failed to extract skill telemetry:', err);
       }
     }
 
@@ -214,9 +235,53 @@ export class TelemetryCharts {
       this.registerChannel(diffRow, diffChart, 85, 220);
     }
 
+    // Skills Channel: 10 Horizontal Skill Heatmap Tracks (Directly above Keys)
+    let skillsRowWrap: HTMLElement | null = null;
+    if (this.skillsData && this.skillsData.numObjects > 0) {
+      const skillsRow = this.createChannelContainer(
+        'Skills',
+        '',
+        'skills',
+        true
+      );
+      skillsRowWrap = skillsRow.wrap;
+
+      const existingSub = skillsRow.headerLeft.querySelector('.telemetry-subtitle');
+      if (existingSub) existingSub.remove();
+
+      const themeChip = document.createElement('span');
+      themeChip.className = 'skill-theme-chip';
+      themeChip.id = 'skills-live-theme-chip';
+
+      const subtitleEl = document.createElement('span');
+      subtitleEl.className = 'telemetry-subtitle';
+      subtitleEl.id = 'skills-header-subtitle';
+
+      skillsRow.headerLeft.appendChild(themeChip);
+      skillsRow.headerLeft.appendChild(subtitleEl);
+
+      this.skillsResult = buildSkillsChannel({
+        skillsData: this.skillsData,
+        width,
+        minTime: this.minTime,
+        maxTime: this.maxTime,
+        syncKey: this.syncKey,
+        timeBus: this.timeBus,
+        chartBody: skillsRow.chartBody,
+        headerChipEl: themeChip,
+        headerSubtitleEl: subtitleEl,
+        onActiveSkillChange: (skillIndex) => {
+          if (this.onActiveSkillChange) {
+            this.onActiveSkillChange(skillIndex, this.skillsData);
+          }
+        }
+      });
+      this.registerChannel(skillsRow, this.skillsResult.chart, 180, 260);
+    }
+
     // 4. Channel 2: Tapping Dynamics (2K osu!mania Flipped Horizontal)
     const ch2Row = this.createChannelContainer(
-      'Keys (2K Mania)',
+      'Keys',
       '<span style="color:#00E5FF;">Lane 1 (K1)</span> &nbsp;•&nbsp; <span style="color:#FF1493;">Lane 2 (K2)</span>',
       'ch2',
       false
@@ -328,6 +393,9 @@ export class TelemetryCharts {
     const interactiveRows = [ch1Row.wrap, ch2Row.wrap, ch3Row.wrap, ch4Row.wrap, ch5Row.wrap];
     if (diffRowWrap) {
       interactiveRows.push(diffRowWrap);
+    }
+    if (skillsRowWrap) {
+      interactiveRows.push(skillsRowWrap);
     }
     this.setupInteractivity(...interactiveRows);
   }

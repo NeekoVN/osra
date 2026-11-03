@@ -13,6 +13,7 @@ import {
   renderFlashlight,
   renderBreakTimer
 } from './renderers/EffectsRenderer.ts';
+import { SkillsTelemetryData, SKILL_DEFINITIONS } from '../../core/evaluator/SkillStrainExtractor.ts';
 
 export class PlayfieldRenderer {
   private canvas: HTMLCanvasElement;
@@ -48,6 +49,11 @@ export class PlayfieldRenderer {
   private showErrorVectors: boolean = true;
   private showPathTrail: boolean = false;
   private readonly pathTrailDurationMs = 1200;
+
+  // Skill theme styling
+  private skillsTelemetry: SkillsTelemetryData | null = null;
+  private activeSkillIndex: number | null = null;
+  private activeSkillAccentRgb: { r: number; g: number; b: number } | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -126,6 +132,51 @@ export class PlayfieldRenderer {
     this.playbackRate = Math.max(0.1, rate);
   }
 
+  public setSkillsTelemetry(telemetry: SkillsTelemetryData | null): void {
+    this.skillsTelemetry = telemetry;
+  }
+
+  public setActiveSkillTheme(skillIndex: number | null, telemetry?: SkillsTelemetryData | null): void {
+    this.activeSkillIndex = skillIndex;
+    if (telemetry !== undefined) {
+      this.skillsTelemetry = telemetry;
+    }
+    if (skillIndex !== null && SKILL_DEFINITIONS[skillIndex]) {
+      const def = SKILL_DEFINITIONS[skillIndex];
+      let colorStr = def.accentColor;
+      if (typeof window !== 'undefined' && def.cssVar) {
+        const computed = getComputedStyle(document.documentElement).getPropertyValue(def.cssVar).trim();
+        if (computed) colorStr = computed;
+      }
+      const hex = colorStr.replace('#', '');
+      const fullHex = hex.length === 3 ? hex.split('').map(c => c + c).join('') : hex;
+      const num = parseInt(fullHex, 16);
+      this.activeSkillAccentRgb = {
+        r: (num >> 16) & 255,
+        g: (num >> 8) & 255,
+        b: num & 255
+      };
+    } else {
+      this.activeSkillAccentRgb = null;
+    }
+    this.render(this.lastRenderTime);
+  }
+
+  private getInterpolatedSkillColor(strain: number): string {
+    if (!this.activeSkillAccentRgb) return '#00D8FF';
+    const clamped = Math.max(0, Math.min(1.0, strain));
+    // Dynamic color curve: sublinear response allows mid-strain notes to show distinct accent tint,
+    // scaling smoothly up to full vibrant accent color at local peaks.
+    const t = Math.pow(clamped, 0.75);
+    // Neutral gray base: rgb(100, 108, 125)
+    const r1 = 100, g1 = 108, b1 = 125;
+    const { r: r2, g: g2, b: b2 } = this.activeSkillAccentRgb;
+    const r = Math.round(r1 + (r2 - r1) * t);
+    const g = Math.round(g1 + (g2 - g1) * t);
+    const b = Math.round(b1 + (b2 - b1) * t);
+    return `rgb(${r},${g},${b})`;
+  }
+
   public setBackground(url?: string | null): void {
     if (!url) {
       this.backgroundImage = null;
@@ -154,6 +205,9 @@ export class PlayfieldRenderer {
     this.backgroundImage = null;
     this.backgroundLoaded = false;
     this.breakSections = [];
+    this.skillsTelemetry = null;
+    this.activeSkillIndex = null;
+    this.activeSkillAccentRgb = null;
     this.render(0);
   }
 
@@ -310,7 +364,11 @@ export class PlayfieldRenderer {
 
     for (let i = objects.length - 1; i >= 0; i--) {
       const obj = objects[i];
-      const comboColor = obj.comboColor || '#00D8FF';
+      let comboColor = obj.comboColor || '#00D8FF';
+      if (this.activeSkillIndex !== null && this.skillsTelemetry && this.activeSkillAccentRgb) {
+        const strain = this.skillsTelemetry.objectStrainMatrix[this.activeSkillIndex * this.skillsTelemetry.numObjects + i] ?? 0;
+        comboColor = this.getInterpolatedSkillColor(strain);
+      }
       const hit = this.hitEvents[i];
       const isMiss = hit ? hit.judgement === HitJudgement.Miss : false;
 

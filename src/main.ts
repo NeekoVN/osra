@@ -108,6 +108,10 @@ function initialize(): void {
     playfieldRenderer.setPlaybackRate(rate);
   });
 
+  telemetryCharts.onActiveSkillChange = (skillIndex, skillsData) => {
+    playfieldRenderer.setActiveSkillTheme(skillIndex, skillsData);
+  };
+
   layoutController.setup();
   ingestionController.setup();
 }
@@ -236,6 +240,7 @@ async function performEvaluation(): Promise<void> {
   playfieldRenderer.setData(moddedBeatmap, currentReplay, currentEval.hitEvents, currentBackgroundBlobUrl);
   scatterRenderer.setData(currentEval.hitEvents);
   await telemetryCharts.setData(currentEval, moddedBeatmap, currentReplay.mods, currentReplayRate);
+  playfieldRenderer.setSkillsTelemetry(telemetryCharts.getSkillsData());
   incidentsDrawer.setData(currentEval.hitEvents, currentEval.fingerLockEvents, currentEval.tapPatterns);
   playbackControls.setIncidents(currentEval.hitEvents);
   playbackControls.setSkipInfo(pipeline.firstTime, currentReplay.skipGaps || []);
