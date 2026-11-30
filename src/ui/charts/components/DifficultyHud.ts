@@ -23,9 +23,9 @@ export class DifficultyHud {
         <span id="diff-live-sr-val">0.00</span>
       </span>
       <span class="telemetry-subtitle" id="diff-live-stats" style="margin-left: 2px;">
-        Aim <span id="diff-live-aim" style="color:#FF8068;font-weight:600;">0.00</span>
-        &nbsp;•&nbsp; Spd <span id="diff-live-speed" style="color:#4FFFD5;font-weight:600;">0.00</span>
-        &nbsp;•&nbsp; Read <span id="diff-live-reading" style="color:#C645B8;font-weight:600;">0.00</span>
+        Aim <span id="diff-live-aim" style="color:var(--skill-aim, #5CA8D6);font-weight:600;">0.00</span>
+        &nbsp;•&nbsp; Spd <span id="diff-live-speed" style="color:var(--skill-speed, #967AD0);font-weight:600;">0.00</span>
+        &nbsp;•&nbsp; Read <span id="diff-live-reading" style="color:var(--skill-reading, #64B87E);font-weight:600;">0.00</span>
         &nbsp;•&nbsp; Peak <span style="color:#FFFFFF;font-weight:600;">${peakSR.toFixed(2)}★</span>
         &nbsp;•&nbsp; Mean <span style="color:#A68E99;">${meanSR.toFixed(2)}★</span>
       </span>

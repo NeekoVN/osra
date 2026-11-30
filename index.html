@@ -26,29 +26,33 @@
       </div>
     </div>
 
-    <div class="head-title">
-      <span class="t"><span id="top-title">REPLAY ANALYZER</span><span class="t-mods"
-          id="meta-mods-container"></span><span class="sr-pill" id="meta-sr-pill" hidden></span></span>
-      <span class="s" id="top-subtitle">osu!standard • lazer ruleset</span>
-    </div>
+    <div class="beatmap-meta-btn" id="beatmap-meta-btn" role="button" tabindex="0"
+      title="Click to view skillset breakdown">
+      <div class="beatmap-meta-cover" id="beatmap-meta-cover"></div>
+      <div class="head-title">
+        <span class="t"><span id="top-title">REPLAY ANALYZER</span><span class="t-mods"
+            id="meta-mods-container"></span><span class="sr-pill" id="meta-sr-pill" hidden></span></span>
+        <span class="s" id="top-subtitle">osu!standard • lazer ruleset</span>
+      </div>
 
-    <!-- 2x2 Beatmap Difficulty Stats Grid (distinct category from gameplay performance) -->
-    <div class="beatmap-diff-grid" id="beatmap-diff-grid" style="display: none;">
-      <div class="diff-grid-cell" id="cell-cs" title="Circle Size">
-        <span class="diff-grid-label">CS</span>
-        <span class="diff-grid-val" id="meta-diff-cs">0.0</span>
-      </div>
-      <div class="diff-grid-cell" id="cell-hp" title="HP Drain Rate">
-        <span class="diff-grid-label">HP</span>
-        <span class="diff-grid-val" id="meta-diff-hp">0.0</span>
-      </div>
-      <div class="diff-grid-cell" id="cell-od" title="Overall Difficulty">
-        <span class="diff-grid-label">OD</span>
-        <span class="diff-grid-val" id="meta-diff-od">0.0</span>
-      </div>
-      <div class="diff-grid-cell" id="cell-ar" title="Approach Rate">
-        <span class="diff-grid-label">AR</span>
-        <span class="diff-grid-val" id="meta-diff-ar">0.0</span>
+      <!-- 2x2 Beatmap Difficulty Stats Grid (distinct category from gameplay performance) -->
+      <div class="beatmap-diff-grid" id="beatmap-diff-grid" style="display: none;">
+        <div class="diff-grid-cell" id="cell-cs" title="Circle Size">
+          <span class="diff-grid-label">CS</span>
+          <span class="diff-grid-val" id="meta-diff-cs">0.0</span>
+        </div>
+        <div class="diff-grid-cell" id="cell-hp" title="HP Drain Rate">
+          <span class="diff-grid-label">HP</span>
+          <span class="diff-grid-val" id="meta-diff-hp">0.0</span>
+        </div>
+        <div class="diff-grid-cell" id="cell-od" title="Overall Difficulty">
+          <span class="diff-grid-label">OD</span>
+          <span class="diff-grid-val" id="meta-diff-od">0.0</span>
+        </div>
+        <div class="diff-grid-cell" id="cell-ar" title="Approach Rate">
+          <span class="diff-grid-label">AR</span>
+          <span class="diff-grid-val" id="meta-diff-ar">0.0</span>
+        </div>
       </div>
     </div>
 
@@ -67,7 +71,7 @@
       </div>
       <div class="stat">
         <span class="sl">PP</span>
-        <span class="sv gold" id="meta-pp">0pp</span>
+        <span class="sv pink" id="meta-pp">0pp</span>
         <div class="skill-pills" id="skill-pills">
           <!-- <span class="skill-pill aim" id="skill-aim" title="Aim PP">Aim 0%</span>
           <span class="skill-pill speed" id="skill-speed" title="Speed PP">Spd 0%</span>
@@ -254,7 +258,6 @@
         <div class="panel-header">
           <div style="display: flex; align-items: center; gap: 8px;">
             <h2 class="panel-title">TELEMETRY TIME-SERIES</h2>
-            <span class="header-subtitle">Synchronized multi-channel telemetry bus</span>
           </div>
           <button class="btn-panel-action" id="btn-toggle-expand-all-charts" title="Expand All Telemetry Charts">
             <svg class="icon-expand" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"

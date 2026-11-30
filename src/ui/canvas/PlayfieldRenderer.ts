@@ -13,6 +13,8 @@ import {
   renderFlashlight,
   renderBreakTimer
 } from './renderers/EffectsRenderer.ts';
+import { SkillsTelemetryData, SKILL_DEFINITIONS } from '../../core/evaluator/SkillStrainExtractor.ts';
+import { getSkillGradientCss, resolveCssHexToRgb } from '../../core/math/SkillColorHelper.ts';
 
 export class PlayfieldRenderer {
   private canvas: HTMLCanvasElement;
@@ -48,6 +50,11 @@ export class PlayfieldRenderer {
   private showErrorVectors: boolean = true;
   private showPathTrail: boolean = false;
   private readonly pathTrailDurationMs = 1200;
+
+  // Skill theme styling
+  private skillsTelemetry: SkillsTelemetryData | null = null;
+  private activeSkillIndex: number | null = null;
+  private activeSkillAccentRgb: { r: number; g: number; b: number } | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -126,6 +133,29 @@ export class PlayfieldRenderer {
     this.playbackRate = Math.max(0.1, rate);
   }
 
+  public setSkillsTelemetry(telemetry: SkillsTelemetryData | null): void {
+    this.skillsTelemetry = telemetry;
+  }
+
+  public setActiveSkillTheme(skillIndex: number | null, telemetry?: SkillsTelemetryData | null): void {
+    this.activeSkillIndex = skillIndex;
+    if (telemetry !== undefined) {
+      this.skillsTelemetry = telemetry;
+    }
+    if (skillIndex !== null && SKILL_DEFINITIONS[skillIndex]) {
+      const def = SKILL_DEFINITIONS[skillIndex];
+      this.activeSkillAccentRgb = resolveCssHexToRgb(def.cssVar, def.accentColor);
+    } else {
+      this.activeSkillAccentRgb = null;
+    }
+    this.render(this.lastRenderTime);
+  }
+
+  private getInterpolatedSkillColor(strain: number): string {
+    if (!this.activeSkillAccentRgb) return '#00D8FF';
+    return getSkillGradientCss(strain, this.activeSkillAccentRgb);
+  }
+
   public setBackground(url?: string | null): void {
     if (!url) {
       this.backgroundImage = null;
@@ -154,6 +184,9 @@ export class PlayfieldRenderer {
     this.backgroundImage = null;
     this.backgroundLoaded = false;
     this.breakSections = [];
+    this.skillsTelemetry = null;
+    this.activeSkillIndex = null;
+    this.activeSkillAccentRgb = null;
     this.render(0);
   }
 
@@ -310,7 +343,11 @@ export class PlayfieldRenderer {
 
     for (let i = objects.length - 1; i >= 0; i--) {
       const obj = objects[i];
-      const comboColor = obj.comboColor || '#00D8FF';
+      let comboColor = obj.comboColor || '#00D8FF';
+      if (this.activeSkillIndex !== null && this.skillsTelemetry && this.activeSkillAccentRgb) {
+        const strain = this.skillsTelemetry.objectStrainMatrix[this.activeSkillIndex * this.skillsTelemetry.numObjects + i] ?? 0;
+        comboColor = this.getInterpolatedSkillColor(strain);
+      }
       const hit = this.hitEvents[i];
       const isMiss = hit ? hit.judgement === HitJudgement.Miss : false;
 

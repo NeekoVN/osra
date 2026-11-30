@@ -31,6 +31,38 @@ export default defineConfig({
         headers: {
           'User-Agent': 'OSRA/1.0 (osu-replay-analyzer)'
         }
+      },
+      '/api/beatconnect': {
+        target: 'https://beatconnect.io',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/beatconnect/, ''),
+        headers: {
+          'User-Agent': 'OSRA/1.0 (osu-replay-analyzer)'
+        }
+      },
+      '/api/nerinyan': {
+        target: 'https://api.nerinyan.moe',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/nerinyan/, ''),
+        headers: {
+          'User-Agent': 'OSRA/1.0 (osu-replay-analyzer)'
+        }
+      },
+      '/api/sayobot': {
+        target: 'https://dl.sayobot.cn',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/sayobot/, ''),
+        headers: {
+          'User-Agent': 'OSRA/1.0 (osu-replay-analyzer)'
+        }
+      },
+      '/api/ripple': {
+        target: 'https://storage.ripple.moe',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/ripple/, ''),
+        headers: {
+          'User-Agent': 'OSRA/1.0 (osu-replay-analyzer)'
+        }
       }
     }
   },

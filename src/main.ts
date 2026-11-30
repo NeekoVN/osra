@@ -12,6 +12,7 @@ import { HitScatterRenderer } from './ui/canvas/HitScatterRenderer.ts';
 import { TelemetryCharts } from './ui/charts/TelemetryCharts.ts';
 import { IncidentsDrawer } from './ui/components/IncidentsDrawer.ts';
 import { PlaybackControls } from './ui/components/PlaybackControls.ts';
+import { SkillsetFlyout } from './ui/components/SkillsetFlyout.ts';
 
 // App Controllers & Services
 import { LiveStatsManager } from './app/stats/LiveStatsManager.ts';
@@ -59,6 +60,15 @@ const playbackControls = new PlaybackControls(playbackContainer, timeBus);
 
 const liveStats = new LiveStatsManager();
 const waveTransition = new WaveTransition();
+const skillsetFlyout = new SkillsetFlyout();
+
+function updateCover(): void {
+  let coverUrl = currentBackgroundBlobUrl;
+  if (!coverUrl && currentBeatmap?.metadata?.beatmapSetId && currentBeatmap.metadata.beatmapSetId > 0) {
+    coverUrl = `https://assets.ppy.sh/beatmaps/${currentBeatmap.metadata.beatmapSetId}/covers/cover.jpg`;
+  }
+  skillsetFlyout.setCover(coverUrl);
+}
 
 const layoutController = new LayoutController({
   timeBus,
@@ -76,16 +86,19 @@ const ingestionController = new IngestionController({
     currentBeatmap = beatmap;
     if (starRating !== undefined) currentBeatmapStarRating = starRating;
     if (bgUrl !== undefined) currentBackgroundBlobUrl = bgUrl;
+    updateCover();
   },
   onPackageParsed: (pkg, bgUrl) => {
     currentPackage = pkg;
     currentBackgroundBlobUrl = bgUrl;
+    updateCover();
   },
   onTriggerEvaluation: () => {
     void triggerEvaluation();
   },
   onSetBackground: (bgUrl) => {
     playfieldRenderer.setBackground(bgUrl);
+    updateCover();
   },
   getVolume: () => timeBus.getVolume(),
   getCurrentReplay: () => currentReplay,
@@ -107,6 +120,10 @@ function initialize(): void {
   timeBus.subscribeRate((rate) => {
     playfieldRenderer.setPlaybackRate(rate);
   });
+
+  telemetryCharts.onActiveSkillChange = (skillIndex, skillsData) => {
+    playfieldRenderer.setActiveSkillTheme(skillIndex, skillsData);
+  };
 
   layoutController.setup();
   ingestionController.setup();
@@ -149,6 +166,9 @@ function resetToIngestion(): void {
   incidentsDrawer.setData([], []);
   playbackControls.setIncidents([]);
   playbackControls.setSkipInfo(0, []);
+  skillsetFlyout.setCover(null);
+  skillsetFlyout.setData(null);
+  skillsetFlyout.close();
 
   document.body.classList.add('ingestion-active');
   analyzerWorkspace.style.display = 'none';
@@ -236,6 +256,10 @@ async function performEvaluation(): Promise<void> {
   playfieldRenderer.setData(moddedBeatmap, currentReplay, currentEval.hitEvents, currentBackgroundBlobUrl);
   scatterRenderer.setData(currentEval.hitEvents);
   await telemetryCharts.setData(currentEval, moddedBeatmap, currentReplay.mods, currentReplayRate);
+  const skillsData = telemetryCharts.getSkillsData();
+  playfieldRenderer.setSkillsTelemetry(skillsData);
+  skillsetFlyout.setData(skillsData);
+  updateCover();
   incidentsDrawer.setData(currentEval.hitEvents, currentEval.fingerLockEvents, currentEval.tapPatterns);
   playbackControls.setIncidents(currentEval.hitEvents);
   playbackControls.setSkipInfo(pipeline.firstTime, currentReplay.skipGaps || []);
