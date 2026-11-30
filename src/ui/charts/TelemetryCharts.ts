@@ -242,7 +242,7 @@ export class TelemetryCharts {
         'Skills',
         '',
         'skills',
-        true
+        false
       );
       skillsRowWrap = skillsRow.wrap;
 
@@ -276,7 +276,7 @@ export class TelemetryCharts {
           }
         }
       });
-      this.registerChannel(skillsRow, this.skillsResult.chart, 180, 260);
+      this.registerChannel(skillsRow, this.skillsResult.chart, 180, 180);
     }
 
     // 4. Channel 2: Tapping Dynamics (2K osu!mania Flipped Horizontal)
@@ -597,11 +597,13 @@ export class TelemetryCharts {
   }
 
   public areAllExpanded(): boolean {
-    return this.channels.length > 0 && this.channels.every(ch => ch.wrap.classList.contains('is-expanded'));
+    const expandable = this.channels.filter(ch => ch.defaultHeight !== ch.expandedHeight);
+    return expandable.length > 0 && expandable.every(ch => ch.wrap.classList.contains('is-expanded'));
   }
 
   public setAllExpanded(expand: boolean): void {
     for (const ch of this.channels) {
+      if (ch.defaultHeight === ch.expandedHeight) continue;
       const isCurrentlyExpanded = ch.wrap.classList.contains('is-expanded');
       if (isCurrentlyExpanded !== expand) {
         this.toggleChannelExpand(ch.wrap, ch.chart, ch.defaultHeight, ch.expandedHeight);

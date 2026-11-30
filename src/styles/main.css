@@ -69,12 +69,13 @@
   --purple-1: #8c66ff;
   --green-1: #66ff73;
   --rank-s: #02b5c3;
+  --pink-1: #ff66ab;
 
-  /* ---- Skills telemetry category tokens ---- */
-  --skill-aim: var(--blue-1);
-  --skill-speed: var(--purple-1);
-  --skill-slider: var(--gold-1);
-  --skill-reading: var(--green-1);
+  /* ---- Skills telemetry category tokens (restrained saturation to avoid rainbow overload) ---- */
+  --skill-aim: #5CA8D6;
+  --skill-speed: #967AD0;
+  --skill-slider: #CFA657;
+  --skill-reading: #64B87E;
 
   --text-1: var(--c1);
   --text-2: var(--c2);
@@ -214,6 +215,56 @@ body {
   letter-spacing: 0.06em;
 }
 
+/* ============ Beatmap Meta Giant Button with Cover Art Overlay ============ */
+.beatmap-meta-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 6px 14px;
+  border-radius: var(--r-panel, 8px);
+  cursor: pointer;
+  user-select: none;
+  border: none;
+  outline: none;
+  background-color: transparent;
+  margin-right: auto;
+  overflow: hidden;
+  transition: background-color var(--t-hover) ease, transform 100ms ease;
+  box-sizing: border-box;
+}
+
+.beatmap-meta-btn:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.beatmap-meta-btn:active {
+  transform: scale(0.99);
+}
+
+.beatmap-meta-btn.is-active {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.beatmap-meta-cover {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center 30%;
+  pointer-events: none;
+  z-index: 0;
+  /* 35% opacity on left to 0% opacity on right */
+  mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.35) 0%, rgba(0, 0, 0, 0) 100%);
+  -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.35) 0%, rgba(0, 0, 0, 0) 100%);
+  transition: opacity 250ms ease;
+}
+
+.beatmap-meta-btn .head-title,
+.beatmap-meta-btn .beatmap-diff-grid {
+  position: relative;
+  z-index: 1;
+}
+
 .head-title {
   display: flex;
   flex-direction: column;
@@ -233,7 +284,6 @@ body {
   padding: 0 4px;
   background: transparent;
   border: none;
-  margin-right: auto;
   /* Separates beatmap settings from gameplay performance stats */
   flex-shrink: 0;
   user-select: none;
@@ -567,7 +617,7 @@ body {
   visibility: hidden;
 }
 
-/* Gradient-filled stats (ACC lime, PP gold) paint each rolling cell with
+/* Gradient-filled stats (ACC lime, PP pink) paint each rolling cell with
    the same gradient, so transformed digits keep their fill even where an
    ancestor background-clip:text would not follow. Static literals keep
    showing the parent fill. */
@@ -578,8 +628,8 @@ body {
   color: transparent;
 }
 
-.sv.gold .odo-cell {
-  background: linear-gradient(to bottom, var(--gold-1) 20%, #fff 100%);
+.sv.pink .odo-cell {
+  background: linear-gradient(to bottom, var(--pink-1) 20%, #fff 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -602,8 +652,8 @@ body {
   color: var(--h1);
 }
 
-.sv.gold {
-  background: linear-gradient(to bottom, var(--gold-1) 20%, #fff 100%);
+.sv.pink {
+  background: linear-gradient(to bottom, var(--pink-1) 20%, #fff 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -2041,7 +2091,7 @@ audio {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 22px 16px 12px 16px;
+  padding: 0px 16px 12px 16px;
   position: relative;
   box-sizing: border-box;
   width: 100%;
@@ -2677,4 +2727,181 @@ audio {
 .badge.orange {
   background-color: rgba(255, 140, 0, 0.2);
   color: #FF9900;
+}
+
+/* ============ Skillset Flyout Panel (Spider Web Radar & Stats) ============ */
+.skillset-flyout {
+  position: fixed;
+  z-index: 9000;
+  background: rgba(24, 20, 22, 0.60);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border-radius: var(--r-panel, 12px);
+  border: none;
+  outline: none;
+  box-shadow: none;
+  padding: 24px 32px 26px 28px;
+  pointer-events: none;
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  transform-origin: top left;
+  opacity: 0;
+  transform: translateY(-8px) scale(0.975);
+  visibility: hidden;
+  will-change: opacity, transform;
+  overflow: hidden;
+  transition:
+    opacity 220ms cubic-bezier(0.25, 0.1, 0.25, 1),
+    transform 220ms cubic-bezier(0.25, 0.1, 0.25, 1),
+    visibility 0s linear 220ms;
+}
+
+.skillset-flyout-cover {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center 30%;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+  /* 35% opacity on left to 0% opacity on right */
+  mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.35) 0%, rgba(0, 0, 0, 0) 100%);
+  -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.35) 0%, rgba(0, 0, 0, 0) 100%);
+  transition: opacity 250ms ease;
+  filter: blur(8px);
+}
+
+.skillset-flyout.is-open {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity 280ms cubic-bezier(0.05, 0.9, 0.1, 1),
+    transform 280ms cubic-bezier(0.05, 0.9, 0.1, 1),
+    visibility 0s linear 0s;
+}
+
+.skillset-flyout-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 36px;
+}
+
+/* Radar Column */
+.skillset-radar-col {
+  width: 490px;
+  height: 350px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.skillset-radar-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.skillset-radar-grid {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.08);
+  stroke-width: 1.2;
+}
+
+.skillset-radar-spoke {
+  stroke: rgba(255, 255, 255, 0.08);
+  stroke-width: 1.2;
+}
+
+.skillset-radar-poly {
+  fill: rgba(237, 17, 102, 0.25);
+  stroke: var(--accent, #ed1166);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+
+.skillset-radar-dot {
+  fill: #FFFFFF;
+  stroke: var(--accent, #ed1166);
+  stroke-width: 2.2;
+}
+
+.skillset-radar-label {
+  font-family: var(--font, Torus);
+  font-size: 11px;
+  font-weight: 600;
+  fill: var(--text-faint, #A89DA5);
+  transition: fill var(--t-fast);
+}
+
+/* Stats Column (Ranked Horizontal Bars) */
+.skillset-stats-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 320px;
+  flex-shrink: 0;
+}
+
+.skillset-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 24px;
+}
+
+.skillset-row-title {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  width: 110px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.skillset-name {
+  font-family: var(--font, Torus);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--c1, #FFFFFF);
+  text-transform: lowercase;
+}
+
+.skillset-cov {
+  font-family: var(--font, Torus);
+  font-size: 9.5px;
+  font-weight: 500;
+  color: var(--text-faint, #8E828A);
+}
+
+.skillset-bar-track {
+  flex: 1;
+  height: 6px;
+  border-radius: var(--r-pill, 9999px);
+  background-color: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+  border: none;
+  outline: none;
+}
+
+.skillset-bar-fill {
+  height: 100%;
+  border-radius: var(--r-pill, 9999px);
+  transition: width 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  min-width: 2px;
+}
+
+.skillset-score {
+  font-family: var(--font-data, monospace);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--c1, #FFFFFF);
+  text-align: right;
+  min-width: 22px;
+  flex-shrink: 0;
 }

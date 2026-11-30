@@ -14,6 +14,7 @@ import {
   renderBreakTimer
 } from './renderers/EffectsRenderer.ts';
 import { SkillsTelemetryData, SKILL_DEFINITIONS } from '../../core/evaluator/SkillStrainExtractor.ts';
+import { getSkillGradientCss, resolveCssHexToRgb } from '../../core/math/SkillColorHelper.ts';
 
 export class PlayfieldRenderer {
   private canvas: HTMLCanvasElement;
@@ -143,19 +144,7 @@ export class PlayfieldRenderer {
     }
     if (skillIndex !== null && SKILL_DEFINITIONS[skillIndex]) {
       const def = SKILL_DEFINITIONS[skillIndex];
-      let colorStr = def.accentColor;
-      if (typeof window !== 'undefined' && def.cssVar) {
-        const computed = getComputedStyle(document.documentElement).getPropertyValue(def.cssVar).trim();
-        if (computed) colorStr = computed;
-      }
-      const hex = colorStr.replace('#', '');
-      const fullHex = hex.length === 3 ? hex.split('').map(c => c + c).join('') : hex;
-      const num = parseInt(fullHex, 16);
-      this.activeSkillAccentRgb = {
-        r: (num >> 16) & 255,
-        g: (num >> 8) & 255,
-        b: num & 255
-      };
+      this.activeSkillAccentRgb = resolveCssHexToRgb(def.cssVar, def.accentColor);
     } else {
       this.activeSkillAccentRgb = null;
     }
@@ -164,17 +153,7 @@ export class PlayfieldRenderer {
 
   private getInterpolatedSkillColor(strain: number): string {
     if (!this.activeSkillAccentRgb) return '#00D8FF';
-    const clamped = Math.max(0, Math.min(1.0, strain));
-    // Dynamic color curve: sublinear response allows mid-strain notes to show distinct accent tint,
-    // scaling smoothly up to full vibrant accent color at local peaks.
-    const t = Math.pow(clamped, 0.75);
-    // Neutral gray base: rgb(100, 108, 125)
-    const r1 = 100, g1 = 108, b1 = 125;
-    const { r: r2, g: g2, b: b2 } = this.activeSkillAccentRgb;
-    const r = Math.round(r1 + (r2 - r1) * t);
-    const g = Math.round(g1 + (g2 - g1) * t);
-    const b = Math.round(b1 + (b2 - b1) * t);
-    return `rgb(${r},${g},${b})`;
+    return getSkillGradientCss(strain, this.activeSkillAccentRgb);
   }
 
   public setBackground(url?: string | null): void {

@@ -3,6 +3,10 @@ import {
   SkillsTelemetryData,
   SKILL_DEFINITIONS
 } from '../../../core/evaluator/SkillStrainExtractor.ts';
+import {
+  getSkillGradientRgba,
+  resolveCssHexToRgb
+} from '../../../core/math/SkillColorHelper.ts';
 import { TimeBus } from '../../TimeBus.ts';
 
 export interface ChannelSkillsConfig {
@@ -25,6 +29,10 @@ export interface ChannelSkillsResult {
   destroy: () => void;
 }
 
+function toLutIndex(rawIntensity: number): number {
+  return Math.max(0, Math.min(255, Math.round(rawIntensity * 255)));
+}
+
 export function buildSkillsChannel(config: ChannelSkillsConfig): ChannelSkillsResult {
   const {
     skillsData,
@@ -42,6 +50,29 @@ export function buildSkillsChannel(config: ChannelSkillsConfig): ChannelSkillsRe
   const sync = uPlot.sync(syncKey);
   let activeSkillIndex: number | null = null;
 
+  // Precompute shared alpha curve LUT and per-category gradient LUTs (shared across skills in the same group)
+  const heatAlphaLut = new Float32Array(256);
+  for (let i = 0; i < 256; i++) {
+    heatAlphaLut[i] = getSkillGradientRgba(i / 255, { r: 0, g: 0, b: 0 }).a;
+  }
+
+  const parsedAccents = SKILL_DEFINITIONS.map(d => resolveCssHexToRgb(d.cssVar, d.accentColor));
+  const categoryCssLuts = new Map<string, string[]>();
+  const skillCssLuts = SKILL_DEFINITIONS.map((d, idx) => {
+    const key = d.cssVar || d.accentColor;
+    let lut = categoryCssLuts.get(key);
+    if (!lut) {
+      const rgb = parsedAccents[idx];
+      lut = new Array<string>(256);
+      for (let i = 0; i < 256; i++) {
+        const c = getSkillGradientRgba(i / 255, rgb);
+        lut[i] = `rgba(${c.r}, ${c.g}, ${c.b}, ${c.a.toFixed(3)})`;
+      }
+      categoryCssLuts.set(key, lut);
+    }
+    return lut;
+  });
+
   // 1. Create left sidebar container inside chartBody (aligned with 50px left gutter)
   const sidebarEl = document.createElement('div');
   sidebarEl.className = 'skills-left-sidebar';
@@ -49,10 +80,11 @@ export function buildSkillsChannel(config: ChannelSkillsConfig): ChannelSkillsRe
   const rowEls: HTMLElement[] = [];
 
   SKILL_DEFINITIONS.forEach((def, idx) => {
+    const score = skillsData.headerScores[idx];
     const rowEl = document.createElement('div');
     rowEl.className = 'skill-header-row';
     rowEl.dataset.skillIndex = String(idx);
-    rowEl.title = `${def.title} (${skillsData.headerScores[idx].toFixed(0)}) — Click to toggle playfield theme`;
+    rowEl.title = `${def.title} (${score.toFixed(0)}) — Click to toggle playfield theme`;
 
     const leftGroup = document.createElement('div');
     leftGroup.className = 'skill-row-left';
@@ -71,7 +103,7 @@ export function buildSkillsChannel(config: ChannelSkillsConfig): ChannelSkillsRe
 
     const scoreEl = document.createElement('span');
     scoreEl.className = 'skill-score-badge';
-    scoreEl.textContent = skillsData.headerScores[idx].toFixed(0);
+    scoreEl.textContent = score.toFixed(0);
 
     rowEl.appendChild(leftGroup);
     rowEl.appendChild(scoreEl);
@@ -106,7 +138,7 @@ export function buildSkillsChannel(config: ChannelSkillsConfig): ChannelSkillsRe
 
     if (headerSubtitleEl) {
       headerSubtitleEl.innerHTML =
-        '<span style="color:var(--skill-aim, #66CCFF);">● Aim</span> &nbsp;•&nbsp; <span style="color:var(--skill-speed, #8C66FF);">● Speed</span> &nbsp;•&nbsp; <span style="color:var(--skill-slider, #FFD966);">● Slider</span> &nbsp;•&nbsp; <span style="color:var(--skill-reading, #66FF73);">● Reading</span>';
+        '<span style="color:var(--skill-aim, #5CA8D6);">● Aim</span> &nbsp;•&nbsp; <span style="color:var(--skill-speed, #967AD0);">● Speed</span> &nbsp;•&nbsp; <span style="color:var(--skill-slider, #CFA657);">● Slider</span> &nbsp;•&nbsp; <span style="color:var(--skill-reading, #64B87E);">● Reading</span>';
     }
   };
 
@@ -144,23 +176,6 @@ export function buildSkillsChannel(config: ChannelSkillsConfig): ChannelSkillsRe
   const dummyData = new Float64Array(2);
   const dummyTime = new Float64Array([minTime, maxTime]);
   const chartData: uPlot.AlignedData = [dummyTime, dummyData];
-
-  // Helper RGB hex parser for fast canvas rendering with CSS variable resolution
-  const parsedAccents = SKILL_DEFINITIONS.map(d => {
-    let colorStr = d.accentColor;
-    if (typeof window !== 'undefined' && d.cssVar) {
-      const computed = getComputedStyle(document.documentElement).getPropertyValue(d.cssVar).trim();
-      if (computed) colorStr = computed;
-    }
-    const hex = colorStr.replace('#', '');
-    const fullHex = hex.length === 3 ? hex.split('').map(c => c + c).join('') : hex;
-    const num = parseInt(fullHex, 16);
-    return {
-      r: (num >> 16) & 255,
-      g: (num >> 8) & 255,
-      b: num & 255
-    };
-  });
 
   const chart = new uPlot(
     {
@@ -215,27 +230,39 @@ export function buildSkillsChannel(config: ChannelSkillsConfig): ChannelSkillsRe
             const stepMs = skillsData.stepMs;
             const baseMin = skillsData.minTime;
 
-            const gap = 2;
-            const laneH = 15;
-            const totalTracksH = numSkills * laneH + (numSkills - 1) * gap;
-            const padY = Math.max(0, Math.floor((h - totalTracksH) / 2));
+            const dpr = uPlot.pxRatio || window.devicePixelRatio || 1;
+            const cssGap = 2;
+            const cssLaneH = 15;
+            const cssTotalTracksH = numSkills * cssLaneH + (numSkills - 1) * cssGap;
+            const cssTop = top / dpr;
+            const cssH = h / dpr;
+            const cssPadY = Math.max(0, Math.floor((cssH - cssTotalTracksH) / 2));
 
-            // Dynamically sync sidebar drawer position & height to exact canvas track bounds
-            const targetTop = `${top + padY}px`;
-            const targetH = `${totalTracksH}px`;
+            const gap = cssGap * dpr;
+            const laneH = cssLaneH * dpr;
+            const padY = cssPadY * dpr;
+
+            // Dynamically sync sidebar drawer position & height to exact canvas track bounds (CSS px)
+            const targetTop = `${cssTop + cssPadY}px`;
+            const targetH = `${cssTotalTracksH}px`;
             if (sidebarEl.style.top !== targetTop) sidebarEl.style.top = targetTop;
             if (sidebarEl.style.height !== targetH) sidebarEl.style.height = targetH;
 
             const xMin = u.scales.x.min ?? minTime;
             const xMax = u.scales.x.max ?? maxTime;
 
-            const startSec = Math.max(0, Math.floor((xMin - baseMin) / stepMs));
-            const endSec = Math.min(numSections, Math.ceil((xMax - baseMin) / stepMs) + 1);
+            const visStartSec = Math.max(0, Math.floor((xMin - baseMin) / stepMs));
+            const visEndSec = Math.min(numSections - 1, Math.ceil((xMax - baseMin) / stepMs));
+            const secSpan = visEndSec - visStartSec;
+            const visX1 = u.valToPos(baseMin + visStartSec * stepMs, 'x', true);
+            const visX2 = u.valToPos(baseMin + visEndSec * stepMs, 'x', true);
 
             for (let k = 0; k < numSkills; k++) {
               const laneY = top + padY + k * (laneH + gap);
               const rgb = parsedAccents[k];
+              const heatCssLut = skillCssLuts[k];
               const isActive = k === activeSkillIndex;
+              const rowOffset = k * numSections;
 
               // Clip each track lane to authentic pill shape (radius: laneH / 2)
               ctx.save();
@@ -245,8 +272,8 @@ export function buildSkillsChannel(config: ChannelSkillsConfig): ChannelSkillsRe
 
               // Dark subtle track background (brighter surface when active, zero outlines)
               ctx.fillStyle = isActive
-                ? 'rgba(255, 255, 255, 0.10)'
-                : 'rgba(255, 255, 255, 0.035)';
+                ? 'rgba(255, 255, 255, 0.08)'
+                : 'rgba(255, 255, 255, 0.025)';
               ctx.fillRect(left, laneY, w, laneH);
 
               if (isActive) {
@@ -255,31 +282,45 @@ export function buildSkillsChannel(config: ChannelSkillsConfig): ChannelSkillsRe
                 ctx.fillRect(left, laneY, w, laneH);
               }
 
-              // Render smooth continuous gradient heatmap between sections
-              for (let s = startSec; s < endSec; s++) {
-                const t1 = baseMin + s * stepMs;
-                const t2 = t1 + stepMs;
+              if (numSections > 0 && visStartSec <= visEndSec) {
+                if (secSpan === 0 || visX2 <= visX1) {
+                  const lutIdx = toLutIndex(skillsData.heatmapMatrix[rowOffset + visStartSec]);
+                  if (heatAlphaLut[lutIdx] > 0.001) {
+                    ctx.fillStyle = heatCssLut[lutIdx];
+                    ctx.fillRect(left, laneY, w, laneH);
+                  }
+                } else {
+                  let hasVisibleHeat = false;
+                  for (let s = visStartSec; s <= visEndSec; s++) {
+                    if (heatAlphaLut[toLutIndex(skillsData.heatmapMatrix[rowOffset + s])] > 0.001) {
+                      hasVisibleHeat = true;
+                      break;
+                    }
+                  }
 
-                const x1 = Math.max(left, u.valToPos(t1, 'x', true));
-                const x2 = Math.min(left + w, u.valToPos(t2, 'x', true));
-                if (x2 <= x1) continue;
+                  if (hasVisibleHeat) {
+                    const grad = ctx.createLinearGradient(visX1, 0, visX2, 0);
+                    let prevAlpha = 0;
 
-                const intensity1 = skillsData.heatmapMatrix[k * numSections + s];
-                const nextS = Math.min(numSections - 1, s + 1);
-                const intensity2 = skillsData.heatmapMatrix[k * numSections + nextS];
+                    for (let s = visStartSec; s <= visEndSec; s++) {
+                      const lutIdx = toLutIndex(skillsData.heatmapMatrix[rowOffset + s]);
+                      const alpha = heatAlphaLut[lutIdx];
+                      const nextAlpha = s < visEndSec
+                        ? heatAlphaLut[toLutIndex(skillsData.heatmapMatrix[rowOffset + s + 1])]
+                        : 0;
 
-                // Map intensity to alpha. Empty break sections (<= 0.005) stay pure dark
-                const alpha1 = intensity1 <= 0.005 ? 0 : Math.min(0.85, 0.16 + 0.68 * Math.pow(intensity1, 0.80));
-                const alpha2 = intensity2 <= 0.005 ? 0 : Math.min(0.85, 0.16 + 0.68 * Math.pow(intensity2, 0.80));
+                      const isBoundary = s === visStartSec || s === visEndSec;
+                      if (isBoundary || alpha > 0.001 || prevAlpha > 0.001 || nextAlpha > 0.001) {
+                        const stop = Math.max(0, Math.min(1, (s - visStartSec) / secSpan));
+                        grad.addColorStop(stop, heatCssLut[lutIdx]);
+                      }
+                      prevAlpha = alpha;
+                    }
 
-                if (alpha1 <= 0.001 && alpha2 <= 0.001) continue;
-
-                const grad = ctx.createLinearGradient(x1, 0, x2, 0);
-                grad.addColorStop(0, `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha1.toFixed(3)})`);
-                grad.addColorStop(1, `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha2.toFixed(3)})`);
-
-                ctx.fillStyle = grad;
-                ctx.fillRect(x1, laneY, x2 - x1 + 0.5, laneH);
+                    ctx.fillStyle = grad;
+                    ctx.fillRect(left, laneY, w, laneH);
+                  }
+                }
               }
 
               ctx.restore();
