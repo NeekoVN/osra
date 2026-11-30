@@ -11,7 +11,8 @@ import {
   renderGrid,
   renderCirclePiece,
   renderFlashlight,
-  renderBreakTimer
+  renderBreakTimer,
+  getKiaiState
 } from './renderers/EffectsRenderer.ts';
 import { SkillsTelemetryData, SKILL_DEFINITIONS } from '../../core/evaluator/SkillStrainExtractor.ts';
 import { getSkillGradientCss, resolveCssHexToRgb } from '../../core/math/SkillColorHelper.ts';
@@ -56,6 +57,11 @@ export class PlayfieldRenderer {
   private activeSkillIndex: number | null = null;
   private activeSkillAccentRgb: { r: number; g: number; b: number } | null = null;
 
+  // Hover state for hit error vector tooltips (in 512x384 playfield space)
+  private hoverPlayfieldPos: { x: number; y: number } | null = null;
+  private readonly handleMouseMoveBound = (e: MouseEvent) => this.onMouseMove(e);
+  private readonly handleMouseLeaveBound = () => this.onMouseLeave();
+
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     const context = canvas.getContext('2d');
@@ -75,12 +81,52 @@ export class PlayfieldRenderer {
       });
       this.resizeObserver.observe(this.canvas);
     }
+
+    this.canvas.addEventListener('mousemove', this.handleMouseMoveBound);
+    this.canvas.addEventListener('mouseleave', this.handleMouseLeaveBound);
   }
 
   public destroy(): void {
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;
+    }
+    this.canvas.removeEventListener('mousemove', this.handleMouseMoveBound);
+    this.canvas.removeEventListener('mouseleave', this.handleMouseLeaveBound);
+  }
+
+  private getPlayfieldTransform(w: number, h: number): { scale: number; offsetX: number; offsetY: number } {
+    const scale = Math.max(0.01, Math.min(w / 512, h / 384) * 0.9);
+    return {
+      scale,
+      offsetX: (w - 512 * scale) / 2,
+      offsetY: (h - 384 * scale) / 2
+    };
+  }
+
+  private onMouseMove(e: MouseEvent): void {
+    if (!this.showErrorVectors || !this.beatmap || !this.replay) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    if (rect.width <= 0 || rect.height <= 0 || w <= 60 || h <= 60) return;
+
+    const { scale, offsetX, offsetY } = this.getPlayfieldTransform(w, h);
+    const canvasX = (e.clientX - rect.left) * (w / rect.width);
+    const canvasY = (e.clientY - rect.top) * (h / rect.height);
+
+    this.hoverPlayfieldPos = {
+      x: (canvasX - offsetX) / scale,
+      y: (canvasY - offsetY) / scale
+    };
+    this.render(this.lastRenderTime);
+  }
+
+  private onMouseLeave(): void {
+    if (this.hoverPlayfieldPos !== null) {
+      this.hoverPlayfieldPos = null;
+      this.canvas.style.cursor = '';
+      this.render(this.lastRenderTime);
     }
   }
 
@@ -288,11 +334,7 @@ export class PlayfieldRenderer {
       }
     }
 
-    const scaleX = w / 512;
-    const scaleY = h / 384;
-    const scale = Math.max(0.01, Math.min(scaleX, scaleY) * 0.9);
-    const offsetX = (w - 512 * scale) / 2;
-    const offsetY = (h - 384 * scale) / 2;
+    const { scale, offsetX, offsetY } = this.getPlayfieldTransform(w, h);
 
     ctx.save();
     ctx.translate(offsetX, offsetY);
@@ -305,8 +347,10 @@ export class PlayfieldRenderer {
       return;
     }
 
+    const kiai = getKiaiState(this.beatmap.timingPoints, currentTimeMs);
+
     this.renderFollowPoints(ctx, currentTimeMs);
-    this.renderHitObjects(ctx, currentTimeMs);
+    this.renderHitObjects(ctx, currentTimeMs, kiai.pulse);
 
     if (this.showTrail) {
       this.cursorRenderer.renderCursorTrail(ctx, this.replay, currentTimeMs);
@@ -316,14 +360,16 @@ export class PlayfieldRenderer {
       this.cursorRenderer.renderPathTrail(ctx, this.replay, currentTimeMs, this.pathTrailDurationMs);
     }
 
-    this.cursorRenderer.renderActiveCursor(
+    const isHoveringHit = this.cursorRenderer.renderActiveCursor(
       ctx,
       this.replay,
       this.hitEvents,
       currentTimeMs,
       this.showErrorVectors,
-      this.playbackRate
+      this.playbackRate,
+      this.hoverPlayfieldPos
     );
+    this.canvas.style.cursor = isHoveringHit ? 'pointer' : '';
 
     ctx.restore();
 
@@ -334,7 +380,7 @@ export class PlayfieldRenderer {
     renderBreakTimer(ctx, this.breakSections, w, h, currentTimeMs);
   }
 
-  private renderHitObjects(ctx: CanvasRenderingContext2D, currentTimeMs: number): void {
+  private renderHitObjects(ctx: CanvasRenderingContext2D, currentTimeMs: number, kiaiPulse: number = 0): void {
     if (!this.beatmap) return;
     const objects = this.beatmap.hitObjects;
     const R = this.circleRadius;
@@ -365,8 +411,9 @@ export class PlayfieldRenderer {
         const totalSpans = Math.max(1, obj.repeatCount || 1);
 
         const fadeOutDuration = isMiss ? (240 * this.playbackRate) : (40 * this.playbackRate);
+        const endAnimDuration = 300 * this.playbackRate;
 
-        if (currentTimeMs < sliderStart - this.preemptMs || currentTimeMs > sliderEnd + Math.max(260, fadeOutDuration + 20)) {
+        if (currentTimeMs < sliderStart - this.preemptMs || currentTimeMs > sliderEnd + Math.max(endAnimDuration, fadeOutDuration + 20)) {
           continue;
         }
 
@@ -639,43 +686,48 @@ export class PlayfieldRenderer {
             this.isHD,
             this.isTC,
             this.preemptMs,
-            this.playbackRate
+            this.playbackRate,
+            kiaiPulse
           );
         }
 
         if (currentTimeMs >= sliderStart && currentTimeMs <= sliderEnd) {
-          const progress = (currentTimeMs - sliderStart) / sliderDuration;
-          const currentSpan = Math.floor(progress * totalSpans);
-          const spanProgress = (progress * totalSpans) % 1;
+          const progress = Math.max(0, Math.min(1, (currentTimeMs - sliderStart) / sliderDuration));
+          const currentSpan = Math.min(totalSpans - 1, Math.floor(progress * totalSpans));
+          const spanProgress = Math.max(0, Math.min(1, progress * totalSpans - currentSpan));
           const ballProgress = (currentSpan % 2 === 1) ? (1.0 - spanProgress) : spanProgress;
 
           const ballPos = getPointAtProgress(rawPoints, ballProgress);
           const bx = ballPos.x + stackOffsetX;
           const by = ballPos.y + stackOffsetY;
 
-          ctx.save();
-          ctx.globalAlpha = 1.0;
+          // ArgonSliderBall fades in over 200ms OutQuint at sliderStart
+          const startElapsed = (currentTimeMs - sliderStart) / this.playbackRate;
+          const enterT = Math.min(1, startElapsed / 200);
+          const enterScale = 0.85 + 0.15 * (1 - Math.pow(1 - enterT, 5));
 
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
-          ctx.lineWidth = 1.8;
-          ctx.beginPath();
-          ctx.arc(bx, by, R * 2.4, 0, Math.PI * 2);
-          ctx.stroke();
+          this.renderSliderBall(ctx, bx, by, R, comboColor, R * 2.4 * enterScale, 1.0, 1.0);
+        } else if (currentTimeMs > sliderEnd && currentTimeMs <= sliderEnd + endAnimDuration) {
+          // osu!lazer ArgonFollowCircle.OnSliderEnd() + ArgonSliderBall end fade:
+          // Follow circle shrinks from 2.4R to 1.0R over 300ms (OutQuint) & fades out over 150ms (OutQuint)
+          // Slider ball fades out over 60ms (OutQuint)
+          const endElapsed = (currentTimeMs - sliderEnd) / this.playbackRate;
+          const finalProgress = (totalSpans % 2 === 1) ? 1.0 : 0.0;
+          const endBallPos = getPointAtProgress(rawPoints, finalProgress);
+          const bx = endBallPos.x + stackOffsetX;
+          const by = endBallPos.y + stackOffsetY;
 
-          ctx.fillStyle = '#12151D';
-          ctx.beginPath();
-          ctx.arc(bx, by, R * 0.85, 0, Math.PI * 2);
-          ctx.fill();
+          const scaleT = Math.min(1, endElapsed / 300);
+          const scaleEase = 1 - Math.pow(1 - scaleT, 5);
+          const followRadius = R * (2.4 - 1.4 * scaleEase);
 
-          ctx.strokeStyle = comboColor;
-          ctx.lineWidth = 3.0;
-          ctx.stroke();
+          const followFadeT = Math.min(1, endElapsed / 150);
+          const followAlpha = Math.max(0, Math.pow(1 - followFadeT, 5));
 
-          ctx.fillStyle = '#FFFFFF';
-          ctx.beginPath();
-          ctx.arc(bx, by, 4.0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
+          const ballFadeT = Math.min(1, endElapsed / 60);
+          const ballAlpha = Math.max(0, Math.pow(1 - ballFadeT, 5));
+
+          this.renderSliderBall(ctx, bx, by, R, comboColor, followRadius, followAlpha, ballAlpha);
         }
 
         continue;
@@ -722,11 +774,53 @@ export class PlayfieldRenderer {
           this.isHD,
           this.isTC,
           this.preemptMs,
-          this.playbackRate
+          this.playbackRate,
+          kiaiPulse
         );
         ctx.restore();
       }
     }
+  }
+
+  private renderSliderBall(
+    ctx: CanvasRenderingContext2D,
+    bx: number,
+    by: number,
+    R: number,
+    comboColor: string,
+    followRadius: number,
+    followAlpha: number,
+    ballAlpha: number
+  ): void {
+    if (followAlpha <= 0.005 && ballAlpha <= 0.005) return;
+
+    ctx.save();
+    if (followAlpha > 0.005) {
+      ctx.globalAlpha = followAlpha;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(bx, by, Math.max(1, followRadius), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    if (ballAlpha > 0.005) {
+      ctx.globalAlpha = ballAlpha;
+      ctx.fillStyle = '#12151D';
+      ctx.beginPath();
+      ctx.arc(bx, by, R * 0.85, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = comboColor;
+      ctx.lineWidth = 3.0;
+      ctx.stroke();
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(bx, by, 4.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private renderFollowPoints(ctx: CanvasRenderingContext2D, currentTimeMs: number): void {

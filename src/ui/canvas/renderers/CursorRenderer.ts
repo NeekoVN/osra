@@ -1,7 +1,40 @@
 import cursorImgUrl from '../../../assets/skin/cursor@2x.png';
 import cursorTrailImgUrl from '../../../assets/skin/cursortrail@2x.png';
-import { OsrReplay } from '../../../core/types/replay.ts';
+import { OsrReplay, ReplayFrame } from '../../../core/types/replay.ts';
 import { TimedHitEvent, HitJudgement, DesyncType } from '../../../core/types/telemetry.ts';
+
+/**
+ * Returns the sub-frame linearly interpolated cursor position at `currentTimeMs`.
+ */
+export function getInterpolatedCursorPosition(
+  frames: ReplayFrame[],
+  currentTimeMs: number
+): { x: number; y: number } {
+  if (frames.length === 0) return { x: 256, y: 192 };
+
+  let left = 0;
+  let right = frames.length - 1;
+  while (left < right) {
+    const mid = Math.floor((left + right) / 2);
+    if (frames[mid].time < currentTimeMs) left = mid + 1;
+    else right = mid;
+  }
+
+  const f1 = frames[left] || frames[0];
+  if (left > 0) {
+    const f0 = frames[left - 1];
+    const dt = f1.time - f0.time;
+    if (dt > 0 && dt <= 250 && currentTimeMs >= f0.time && currentTimeMs <= f1.time) {
+      const t = (currentTimeMs - f0.time) / dt;
+      return {
+        x: f0.x + (f1.x - f0.x) * t,
+        y: f0.y + (f1.y - f0.y) * t
+      };
+    }
+  }
+
+  return { x: f1.x, y: f1.y };
+}
 
 export class CursorRenderer {
   private cursorImg: HTMLImageElement | null = null;
@@ -226,154 +259,21 @@ export class CursorRenderer {
     hitEvents: TimedHitEvent[],
     currentTimeMs: number,
     showErrorVectors: boolean,
-    playbackRate: number
-  ): void {
-    if (!replay) return;
+    playbackRate: number,
+    hoverPos: { x: number; y: number } | null = null
+  ): boolean {
+    if (!replay) return false;
     const frames = replay.frames;
-    if (frames.length === 0) return;
+    if (frames.length === 0) return false;
 
     const inSkipGap = replay.skipGaps?.some(g => currentTimeMs >= g.from && currentTimeMs < g.to);
-    if (inSkipGap) return;
+    if (inSkipGap) return false;
 
-    let left = 0;
-    let right = frames.length - 1;
-    while (left < right) {
-      const mid = Math.floor((left + right) / 2);
-      if (frames[mid].time < currentTimeMs) left = mid + 1;
-      else right = mid;
-    }
+    const { x: cx, y: cy } = getInterpolatedCursorPosition(frames, currentTimeMs);
 
-    const curFrame = frames[left] || frames[0];
-    const cx = curFrame.x;
-    const cy = curFrame.y;
-
+    let isHoveringHit = false;
     if (showErrorVectors) {
-      const activeHits = hitEvents.filter(e => {
-        const visualAge = (currentTimeMs - e.targetTime) / playbackRate;
-        return visualAge >= -30 && visualAge <= 700;
-      });
-
-      for (let i = 0; i < activeHits.length; i++) {
-        const hit = activeHits[i];
-        const age = (currentTimeMs - hit.targetTime) / playbackRate;
-
-        let alpha = 1.0;
-        if (age < 0) {
-          alpha = Math.max(0.2, 1 + age / 30);
-        } else if (age <= 500) {
-          alpha = 1.0;
-        } else {
-          alpha = Math.max(0, 1.0 - (age - 500) / 200);
-        }
-
-        const isDesync = hit.desyncType === DesyncType.EarlyTap || hit.desyncType === DesyncType.LateTap || hit.desyncType === DesyncType.SpeedMiss;
-        const isMiss = hit.judgement === HitJudgement.Miss;
-
-        let col = '#4AA4FF';
-        if (isDesync) col = '#B87BFF';
-        else if (isMiss) col = '#ED1121';
-        else if (hit.judgement === HitJudgement.Ok) col = '#74D128';
-        else if (hit.judgement === HitJudgement.Meh) col = '#FFCC22';
-
-        const hasTapAttribution = hit.key !== 'NONE';
-
-        ctx.save();
-        ctx.globalAlpha = alpha;
-
-        if (hasTapAttribution) {
-          ctx.strokeStyle = col;
-          ctx.lineWidth = 2.0;
-          ctx.setLineDash([4, 4]);
-          ctx.beginPath();
-          ctx.moveTo(hit.tapX, hit.tapY);
-          ctx.lineTo(hit.targetX, hit.targetY);
-          ctx.stroke();
-          ctx.setLineDash([]);
-
-          ctx.fillStyle = col;
-          ctx.beginPath();
-          ctx.arc(hit.tapX, hit.tapY, 4.5, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.strokeStyle = '#FFFFFF';
-          ctx.lineWidth = 1.0;
-          ctx.beginPath();
-          ctx.arc(hit.tapX, hit.tapY, 5.5, 0, Math.PI * 2);
-          ctx.stroke();
-        } else {
-          const xSize = 5;
-          const nx = hit.targetX;
-          const ny = hit.targetY;
-          ctx.strokeStyle = col;
-          ctx.lineWidth = 1.5;
-          ctx.setLineDash([]);
-          ctx.beginPath();
-          ctx.moveTo(nx - xSize, ny - xSize);
-          ctx.lineTo(nx + xSize, ny + xSize);
-          ctx.moveTo(nx + xSize, ny - xSize);
-          ctx.lineTo(nx - xSize, ny + xSize);
-          ctx.stroke();
-        }
-
-        if (age >= -30 && age <= 150) {
-          let tooltipAlpha = 1.0;
-          if (age < 0) {
-            tooltipAlpha = Math.max(0.2, 1 + age / 30);
-          } else {
-            tooltipAlpha = Math.max(0, 1.0 - (age / 150));
-          }
-
-          ctx.save();
-          ctx.globalAlpha = alpha * tooltipAlpha;
-
-          const isTap = hit.key !== 'NONE';
-          let label: string;
-          if (isDesync) {
-            const desyncName = hit.desyncType === DesyncType.EarlyTap ? 'EARLY TAP'
-              : hit.desyncType === DesyncType.LateTap ? 'LATE TAP'
-              : 'CURSOR DESYNC';
-            label = isTap
-              ? `${desyncName}: ${hit.timeOffset > 0 ? '+' : ''}${hit.timeOffset.toFixed(0)}ms (Δ ${hit.distanceToCenter.toFixed(1)}px)`
-              : `${desyncName}: No tap`;
-          } else if (isMiss) {
-            label = hit.desyncType === DesyncType.MisaimInWindow
-              ? `MISAIM (Δ ${hit.distanceToCenter.toFixed(1)}px)`
-              : `MISS (Δ ${hit.distanceToCenter.toFixed(1)}px)`;
-          } else {
-            label = `${hit.judgement} (${hit.timeOffset > 0 ? '+' : ''}${hit.timeOffset.toFixed(0)}ms, Δ ${hit.distanceToCenter.toFixed(1)}px)`;
-          }
-
-          ctx.font = 'bold 10px -apple-system, sans-serif';
-          const textWidth = ctx.measureText(label).width;
-          const boxW = textWidth + 14;
-          const boxH = 20;
-          const tooltipAnchorX = hasTapAttribution ? hit.tapX : hit.targetX;
-          const tooltipAnchorY = hasTapAttribution ? hit.tapY : hit.targetY;
-          const boxX = Math.max(4, Math.min(512 - boxW - 4, tooltipAnchorX - boxW / 2));
-          const boxY = Math.max(4, tooltipAnchorY - 26);
-
-          ctx.fillStyle = 'rgba(14, 16, 22, 0.92)';
-          ctx.strokeStyle = col;
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          if (ctx.roundRect) {
-            ctx.roundRect(boxX, boxY, boxW, boxH, 4);
-          } else {
-            ctx.rect(boxX, boxY, boxW, boxH);
-          }
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.fillStyle = '#FFFFFF';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(label, boxX + boxW / 2, boxY + boxH / 2);
-
-          ctx.restore();
-        }
-
-        ctx.restore();
-      }
+      isHoveringHit = this.renderHitErrorVectors(ctx, hitEvents, currentTimeMs, playbackRate, hoverPos);
     }
 
     const cursorImg = (this.cursorImg && this.cursorImg.complete) ? this.cursorImg : this.cursorSprite;
@@ -384,5 +284,204 @@ export class CursorRenderer {
       ctx.drawImage(cursorImg, cx - half, cy - half, size, size);
       ctx.restore();
     }
+
+    return isHoveringHit;
+  }
+
+  private renderHitErrorVectors(
+    ctx: CanvasRenderingContext2D,
+    hitEvents: TimedHitEvent[],
+    currentTimeMs: number,
+    playbackRate: number,
+    hoverPos: { x: number; y: number } | null
+  ): boolean {
+    let hoveredHit: {
+      hit: TimedHitEvent;
+      col: string;
+      isDesync: boolean;
+      isMiss: boolean;
+      hasTap: boolean;
+      anchorX: number;
+      anchorY: number;
+    } | null = null;
+    let bestHoverDist = 12.0;
+
+    for (let i = 0; i < hitEvents.length; i++) {
+      const hit = hitEvents[i];
+      const age = (currentTimeMs - hit.targetTime) / playbackRate;
+      if (age < -40 || age > 650) continue;
+
+      let alpha = 1.0;
+      if (age < 0) {
+        alpha = Math.max(0.25, 1 + age / 40);
+      } else if (age > 380) {
+        const fadeT = (age - 380) / 270;
+        alpha = Math.max(0, Math.pow(1 - fadeT, 2));
+      }
+      if (alpha <= 0.01) continue;
+
+      const isDesync = hit.desyncType === DesyncType.EarlyTap
+        || hit.desyncType === DesyncType.LateTap
+        || hit.desyncType === DesyncType.SpeedMiss;
+      const isMiss = hit.judgement === HitJudgement.Miss;
+
+      let col = '#4AA4FF';
+      let rgb = '74, 164, 255';
+      if (isDesync) {
+        col = '#B87BFF';
+        rgb = '184, 123, 255';
+      } else if (isMiss) {
+        col = '#ED1121';
+        rgb = '237, 17, 33';
+      } else if (hit.judgement === HitJudgement.Ok) {
+        col = '#74D128';
+        rgb = '116, 209, 40';
+      } else if (hit.judgement === HitJudgement.Meh) {
+        col = '#FFCC22';
+        rgb = '255, 204, 34';
+      }
+
+      const hasTap = hit.key !== 'NONE';
+      const anchorX = hasTap ? hit.tapX : hit.targetX;
+      const anchorY = hasTap ? hit.tapY : hit.targetY;
+
+      if (hoverPos) {
+        const d = Math.hypot(hoverPos.x - anchorX, hoverPos.y - anchorY);
+        if (d <= bestHoverDist) {
+          bestHoverDist = d;
+          hoveredHit = { hit, col, isDesync, isMiss, hasTap, anchorX, anchorY };
+        }
+      }
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+
+      if (hasTap) {
+        const dx = hit.targetX - hit.tapX;
+        const dy = hit.targetY - hit.tapY;
+        const dist = Math.hypot(dx, dy);
+
+        // Soft glowing light ray from tap dot fading out toward target center
+        if (dist >= 2.0) {
+          const angle = Math.atan2(dy, dx);
+          ctx.save();
+          ctx.translate(hit.tapX, hit.tapY);
+          ctx.rotate(angle);
+          ctx.lineCap = 'round';
+
+          const rayLayers = [
+            { width: 10.0, startAlpha: 0.22 },
+            { width: 5.5, startAlpha: 0.45 },
+            { width: 2.2, startAlpha: 0.85 }
+          ];
+
+          for (const layer of rayLayers) {
+            const grad = ctx.createLinearGradient(0, 0, dist, 0);
+            grad.addColorStop(0, `rgba(${rgb}, ${layer.startAlpha})`);
+            grad.addColorStop(0.55, `rgba(${rgb}, ${layer.startAlpha * 0.45})`);
+            grad.addColorStop(1, `rgba(${rgb}, 0)`);
+
+            ctx.strokeStyle = grad;
+            ctx.lineWidth = layer.width;
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(dist, 0);
+            ctx.stroke();
+          }
+
+          ctx.restore();
+        }
+
+        // Tap dot with crisp white border
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(hit.tapX, hit.tapY, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(hit.tapX, hit.tapY, 4.2, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        // Pure miss / no tap: crisp X + subtle ring at target center
+        const xSize = 4.5;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.8;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(hit.targetX - xSize, hit.targetY - xSize);
+        ctx.lineTo(hit.targetX + xSize, hit.targetY + xSize);
+        ctx.moveTo(hit.targetX + xSize, hit.targetY - xSize);
+        ctx.lineTo(hit.targetX - xSize, hit.targetY + xSize);
+        ctx.stroke();
+
+        ctx.globalAlpha = alpha * 0.4;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.arc(hit.targetX, hit.targetY, 8.0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    // Hover-only info tooltip and highlight ring
+    if (hoveredHit) {
+      const { hit, col, isDesync, isMiss, hasTap, anchorX, anchorY } = hoveredHit;
+
+      ctx.save();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(anchorX, anchorY, 7.0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      let label: string;
+      if (isDesync) {
+        const desyncName = hit.desyncType === DesyncType.EarlyTap ? 'EARLY TAP'
+          : hit.desyncType === DesyncType.LateTap ? 'LATE TAP'
+          : 'CURSOR DESYNC';
+        label = hasTap
+          ? `${desyncName}: ${hit.timeOffset >= 0 ? '+' : ''}${hit.timeOffset.toFixed(0)}ms (Δ ${hit.distanceToCenter.toFixed(1)}px)`
+          : `${desyncName}: No tap`;
+      } else if (isMiss) {
+        label = hit.desyncType === DesyncType.MisaimInWindow
+          ? `MISAIM (Δ ${hit.distanceToCenter.toFixed(1)}px)`
+          : `MISS (Δ ${hit.distanceToCenter.toFixed(1)}px)`;
+      } else {
+        label = `${hit.judgement} (${hit.timeOffset >= 0 ? '+' : ''}${hit.timeOffset.toFixed(0)}ms, Δ ${hit.distanceToCenter.toFixed(1)}px)`;
+      }
+
+      ctx.font = 'bold 10px "Torus", -apple-system, sans-serif';
+      const textWidth = ctx.measureText(label).width;
+      const boxW = textWidth + 14;
+      const boxH = 20;
+      const boxX = Math.max(4, Math.min(512 - boxW - 4, anchorX - boxW / 2));
+      const boxY = Math.max(4, anchorY - 28);
+
+      ctx.fillStyle = 'rgba(11, 13, 18, 0.92)';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(boxX, boxY, boxW, boxH, 4);
+      } else {
+        ctx.rect(boxX, boxY, boxW, boxH);
+      }
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, boxX + boxW / 2, boxY + boxH / 2 + 0.5);
+
+      ctx.restore();
+      return true;
+    }
+
+    return false;
   }
 }

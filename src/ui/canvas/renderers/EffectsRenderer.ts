@@ -1,4 +1,76 @@
 import { OsrReplay } from '../../../core/types/replay.ts';
+import { TimingPoint } from '../../../core/types/beatmap.ts';
+import { getInterpolatedCursorPosition } from './CursorRenderer.ts';
+
+export interface KiaiState {
+  isKiai: boolean;
+  pulse: number; // 0..1 beat-synced flash intensity
+  beatLength: number;
+}
+
+/**
+ * Computes active Kiai status and beat-synced flash pulse (0..1) at `currentTimeMs`,
+ * matching osu!lazer's LegacyKiaiFlashingDrawable (fade out over max(80, beatLength - 80) ms with OutSine).
+ */
+export function getKiaiState(timingPoints: TimingPoint[], currentTimeMs: number): KiaiState {
+  if (!timingPoints || timingPoints.length === 0) {
+    return { isKiai: false, pulse: 0, beatLength: 500 };
+  }
+
+  let activeTp: TimingPoint | null = null;
+  let uninheritedTp: TimingPoint | null = null;
+
+  for (let i = 0; i < timingPoints.length; i++) {
+    const tp = timingPoints[i];
+    if (tp.time > currentTimeMs) break;
+    activeTp = tp;
+    if (tp.uninherited && tp.beatLength > 0) {
+      uninheritedTp = tp;
+    }
+  }
+
+  if (!uninheritedTp) {
+    uninheritedTp = timingPoints.find(t => t.uninherited && t.beatLength > 0) || null;
+  }
+
+  const isKiai = activeTp ? (activeTp.effects & 1) !== 0 : false;
+  const beatLength = uninheritedTp ? uninheritedTp.beatLength : 500;
+
+  if (!isKiai || !uninheritedTp || beatLength <= 0) {
+    return { isKiai: false, pulse: 0, beatLength };
+  }
+
+  const elapsed = currentTimeMs - uninheritedTp.time;
+  const beatPos = ((elapsed % beatLength) + beatLength) % beatLength;
+  const fadeDuration = Math.max(80, beatLength - 80);
+
+  let pulse = 0;
+  if (beatPos < fadeDuration) {
+    const t = beatPos / fadeDuration;
+    // Easing.OutSine fade-out: 1 - sin(t * pi / 2)
+    pulse = Math.max(0, 1.0 - Math.sin(t * (Math.PI / 2)));
+  }
+
+  return { isKiai: true, pulse, beatLength };
+}
+
+/**
+ * Brightens a hex color for Kiai additive flash matching osu!lazer's LegacyMainCirclePiece.
+ */
+function getKiaiTintColor(hex: string): string {
+  const clean = hex.startsWith('#') ? hex.slice(1) : hex;
+  if (clean.length !== 6) return '#FFFFFF';
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (isNaN(r) || isNaN(g) || isNaN(b)) return '#FFFFFF';
+
+  const add = Math.max(25, 300 - r - g - b);
+  const kr = Math.min(255, r + add);
+  const kg = Math.min(255, g + add);
+  const kb = Math.min(255, b + add);
+  return `rgb(${kr}, ${kg}, ${kb})`;
+}
 
 export function renderGrid(ctx: CanvasRenderingContext2D): void {
   ctx.strokeStyle = '#1D1F27';
@@ -76,7 +148,8 @@ export function renderCirclePiece(
   isHD: boolean = false,
   isTC: boolean = false,
   preemptMs: number = 600,
-  playbackRate: number = 1.0
+  playbackRate: number = 1.0,
+  kiaiPulse: number = 0
 ): void {
   if (timeDiff <= 0) {
     if (isHD) return;
@@ -147,6 +220,18 @@ export function renderCirclePiece(
     ctx.arc(x, y, Math.max(1, R - 1.5), 0, Math.PI * 2);
     ctx.stroke();
 
+    // Kiai beat-synced additive flash (LegacyKiaiFlashingDrawable: 0.3 max alpha)
+    if (kiaiPulse > 0.005) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = baseAlpha * kiaiPulse * 0.3;
+      ctx.fillStyle = getKiaiTintColor(comboColor);
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(1, R), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     ctx.fillStyle = '#FFFFFF';
     ctx.font = 'bold 15px -apple-system, sans-serif';
     ctx.textAlign = 'center';
@@ -185,17 +270,10 @@ export function renderFlashlight(
   const frames = replay.frames;
   if (frames.length === 0) return;
 
-  let left = 0;
-  let right = frames.length - 1;
-  while (left < right) {
-    const mid = Math.floor((left + right) / 2);
-    if (frames[mid].time < currentTimeMs) left = mid + 1;
-    else right = mid;
-  }
-  const curFrame = frames[left] || frames[0];
+  const curPos = getInterpolatedCursorPosition(frames, currentTimeMs);
 
-  const cursorScreenX = offsetX + curFrame.x * scale;
-  const cursorScreenY = offsetY + curFrame.y * scale;
+  const cursorScreenX = offsetX + curPos.x * scale;
+  const cursorScreenY = offsetY + curPos.y * scale;
 
   const flRadiusPx = 220 * scale;
 
